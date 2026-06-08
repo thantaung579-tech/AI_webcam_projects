@@ -1,0 +1,282 @@
+import cv2
+import requests
+import sqlite3
+from datetime import datetime
+
+# =========================================
+# DATABASE SETUP
+# =========================================
+conn = sqlite3.connect("weather_history.db")
+cursor = conn.cursor()
+
+cursor.execute("""
+CREATE TABLE IF NOT EXISTS weather_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    city TEXT,
+    temperature REAL,
+    condition TEXT,
+    outfit TEXT,
+    created_at TEXT
+)
+""")
+
+conn.commit()
+
+# =========================================
+# WEATHER FETCH FUNCTION
+# =========================================
+def fetch_weather_data(city, api_key= "3288ea4e4dece5b921a438e1e66464d5" ):
+
+    url = "https://api.openweathermap.org/data/2.5/weather"
+
+    params = {
+        "q": city,
+        "appid": api_key,
+        "units": "metric"
+    }
+
+    try:
+        response = requests.get(url, params=params)
+
+        if response.status_code == 200:
+
+            data = response.json()
+
+            temp = data["main"]["temp"]
+            condition = data["weather"][0]["main"]
+
+            return {
+                "success": True,
+                "temp": temp,
+                "condition": condition
+            }
+
+        else:
+            return {
+                "success": False,
+                "error": response.json().get("message", "Unknown Error")
+            }
+
+    except Exception as e:
+        return {
+            "success": False,
+            "error": str(e)
+        }
+
+# =========================================
+# OUTFIT FUNCTION
+# =========================================
+def get_outfit_text(temp, condition):
+
+    condition = condition.lower()
+
+    if temp > 25:
+        outfit = "T-Shirt & Shorts"
+
+    elif 15 <= temp <= 25:
+        outfit = "Sweater & Jeans"
+
+    elif 5 <= temp < 15:
+        outfit = "Jacket & Trousers"
+
+    else:
+        outfit = "Heavy Coat & Gloves"
+
+    if "rain" in condition or "drizzle" in condition:
+        outfit += " + Umbrella"
+
+    elif "snow" in condition:
+        outfit += " + Snow Boots"
+
+    return outfit
+
+# =========================================
+# SAVE DATA TO DATABASE
+# =========================================
+def save_to_database(city, temp, condition, outfit):
+
+    current_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    cursor.execute("""
+    INSERT INTO weather_logs (
+        city,
+        temperature,
+        condition,
+        outfit,
+        created_at
+    )
+    VALUES (?, ?, ?, ?, ?)
+    """, (city, temp, condition, outfit, current_time))
+
+    conn.commit()
+
+# =========================================
+# AUTO LIGHT FUNCTION
+# =========================================
+def auto_brightness(frame):
+
+    hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+
+    h, s, v = cv2.split(hsv)
+
+    brightness = v.mean()
+
+    if brightness < 80:
+        v = cv2.add(v, 40)
+
+    final_hsv = cv2.merge((h, s, v))
+
+    frame = cv2.cvtColor(final_hsv, cv2.COLOR_HSV2BGR)
+
+    return frame
+
+# =========================================
+# MAIN PROGRAM
+# =========================================
+def main():
+
+    API_KEY = "3288ea4e4dece5b921a438e1e66464d5"
+
+    city = input("Enter city name: ").strip()
+
+    print("\nFetching weather data...\n")
+
+    weather = fetch_weather_data(city, API_KEY)
+
+    if not weather["success"]:
+        print("Error:", weather["error"])
+        return
+
+    current_temp = weather["temp"]
+    current_condition = weather["condition"]
+
+    recommended_outfit = get_outfit_text(
+        current_temp,
+        current_condition
+    )
+
+    # SAVE TO DATABASE
+    save_to_database(
+        city,
+        current_temp,
+        current_condition,
+        recommended_outfit
+    )
+
+    print("Weather saved to database.")
+
+    cap = cv2.VideoCapture(0)
+
+    face_cascade = cv2.CascadeClassifier(
+        cv2.data.haarcascades +
+        "haarcascade_frontalface_default.xml"
+    )
+
+    print("Press Q to quit.")
+
+    while True:
+
+        ret, frame = cap.read()
+
+        if not ret:
+            print("Camera error.")
+            break
+
+        # AUTO LIGHT ADJUSTMENT
+        frame = auto_brightness(frame)
+
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+
+        faces = face_cascade.detectMultiScale(
+            gray,
+            scaleFactor=1.1,
+            minNeighbors=5,
+            minSize=(30, 30)
+        )
+
+        for (x, y, w, h) in faces:
+
+            cv2.rectangle(
+                frame,
+                (x, y),
+                (x+w, y+h),
+                (0, 255, 0),
+                2
+            )
+
+            cv2.putText(
+                frame,
+                "User",
+                (x, y-10),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (0, 255, 0),
+                2
+            )
+
+        cv2.rectangle(
+            frame,
+            (10, 10),
+            (650, 140),
+            (0, 0, 0),
+            -1
+        )
+
+        cv2.putText(
+            frame,
+            f"City: {city.title()}",
+            (20, 35),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (255, 255, 255),
+            2
+        )
+
+        cv2.putText(
+            frame,
+            f"Temp: {current_temp:.1f} C",
+            (20, 65),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (255, 255, 255),
+            2
+        )
+
+        cv2.putText(
+            frame,
+            f"Condition: {current_condition}",
+            (20, 95),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (255, 255, 255),
+            2
+        )
+
+        cv2.putText(
+            frame,
+            f"Outfit: {recommended_outfit}",
+            (20, 125),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.7,
+            (0, 255, 255),
+            2
+        )
+
+        cv2.imshow(
+            "Weather Outfit AI",
+            frame
+        )
+
+        if cv2.waitKey(1) & 0xFF == ord('q'):
+            break
+
+    cap.release()
+    cv2.destroyAllWindows()
+
+    conn.close()
+
+# =========================================
+# RUN
+# =========================================
+if __name__ == "__main__":
+    main()
